@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>The Lion and the Monarch: preview</title>
+<script type="importmap">{ "imports": { "three": "./vendor/three.module.js" } }</script>
+<style>
+  html, body { margin: 0; height: 100%; background: #cfc8bd; overflow: hidden; font: 14px/1.4 system-ui, sans-serif; color: #2a2420; }
+  canvas { display: block; touch-action: none; }
+  #bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 999px; background: #fffc; backdrop-filter: blur(8px); box-shadow: 0 4px 18px #0002; }
+  #bar button { border: 0; border-radius: 999px; padding: 8px 14px; font: 600 13px system-ui; background: #1f3f63; color: #fff; cursor: pointer; } #bar button.off { background: #0001; color: #2a2420; }
+  #load { position: fixed; inset: 0; display: grid; place-items: center; }
+  .clean #bar { display: none; }
+</style>
+</head>
+<body><div id="load">Loading the painting…</div>
+<div id="bar"><button id="cam">Auto camera</button><button id="snd" class="off">Sound</button><button id="re" class="off">Restart</button></div>
+<script type="module" src="js/preview.js"></script></body></html>
