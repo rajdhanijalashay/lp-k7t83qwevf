@@ -10,7 +10,7 @@ vec3 hemi(vec3 n) { return mix(uGrdC, uSkyC, n.y * .5 + .5); }`;
 
 const VEL = /* glsl */`
 varying vec4 vC0, vC1; layout(location = 0) out vec4 outC; layout(location = 1) out vec4 outV; uniform vec2 uVelS;
-void motion() { vec2 v = clamp((vC1.xy / vC1.w - vC0.xy / vC0.w) * uVelS, -1., 1.); outV = vec4(v * .5 + .5, 0., 1.); }`;
+void motion(vec3 w, vec3 e) { if (w.z < 0. && e.z > 0.) { vec2 g = e.xy + (w.xy - e.xy) * (e.z / (e.z - w.z)); if (abs(g.x) > .5 || abs(g.y) > .625) discard; }  vec2 v = clamp((vC1.xy / vC1.w - vC0.xy / vC0.w) * uVelS, -1., 1.); outV = vec4(v * .5 + .5, 0., 1.); }`;
 const wingVert = /* glsl */`
 varying vec4 vC0, vC1; uniform mat4 uBodyB; uniform float uFlapB, uFeatherB, uSweepB, uBendB, uTwistB, uMorphB;
 attribute vec2 paint, uvd, uvv, uvp; attribute float aR;
@@ -53,7 +53,7 @@ void main() {
   c += mix(vec3(1., .62, .30) * .10, vec3(.34, .40, .52) * .10, ink) * an * uLc; c += (hemi(reflect(-V, N)) * .20 * fr + uLc * pow(max(dot(N, H), 0.), 26.) * .05) * mix(vec3(1., .8, .6), vec3(.75, .85, 1.), ink);
   vec3 col = toSrgb(c);
   vec4 pt = texture(tPaint, vPp); col = mix(col, pt.rgb / max(pt.a, .35) * 1., uMorphTex * step(.5, 1. - uSide * .5) * smoothstep(.3, .7, pt.a));
-  motion(); outC = vec4(col, 1.);
+  motion(vW, uEyeP); outC = vec4(col, 1.);
 }`;
 
 const bodyVert = /* glsl */`
@@ -77,7 +77,7 @@ void main() {
   vec3 V = normalize(uEyeP - vW), N = normalize(vN); if (dot(N, V) < 0.) N = -N; vec3 a = toLin(vC); float nl = dot(N, uL);
   vec3 c = a * (hemi(N) + uLc * clamp((nl + .25) / 1.25, 0., 1.)); vec3 H = normalize(uL + V); float fr = pow(1. - clamp(dot(N, V), 0., 1.), 3.);
   c += uLc * (pow(max(dot(N, H), 0.), mix(12., 140., vG)) * mix(.03, 1.1, vG)) + hemi(reflect(-V, N)) * fr * mix(.10, .5, vG) + vec3(.055, .045, .04) * fr * uLc * (1. - vG);
-  motion(); outC = vec4(toSrgb(c), 1.);
+  motion(vW, uEyeP); outC = vec4(toSrgb(c), 1.);
 }`;
 
 function bodyGeometry() {
@@ -177,17 +177,17 @@ export class ButterflyRenderer {
       fragmentShader: `precision highp float; uniform sampler2D t, tv; uniform float k, s, px, vm, ph; varying vec2 v;       // px: one texel ; vm: largest motion in texels
         void main(){ if (vm < .75) { gl_FragColor = texture2D(t, v) * k; return; }
           vec4 a = texture2D(tv, v); vec2 sum = (a.xy - .5 * a.w) * 1.5; float w = a.w * 1.5; float r = vm * .55;                // motion here, or of whatever is about to pass here
-          if (a.w < .99) for (int i = 0; i < 8; i++) { float b = float(i) * .7854; vec4 q = texture2D(tv, v + vec2(cos(b), sin(b)) * r * px); sum += q.xy - .5 * q.w; w += q.w; }
+          if (a.w < .99) for (int i = 0; i < 8; i++) { float b = float(i) * .7854; vec2 p = v + vec2(cos(b), sin(b)) * r * px; if (p.x > s - px || p.y > s - px) continue; vec4 q = texture2D(tv, p); sum += q.xy - .5 * q.w; w += q.w; }
           if (w < .01) { gl_FragColor = vec4(0.); return; } vec2 m = sum / w * 2. * vm * px; float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))) + ph);
-          vec4 c = vec4(0.); for (int i = 0; i < TAPS; i++) c += texture2D(t, v - m * ((float(i) + j) / float(TAPS))); gl_FragColor = c / float(TAPS) * k; }` })); this.add.frustumCulled = false; this.addScene = new THREE.Scene(); this.addScene.add(this.add);
+          vec4 c = vec4(0.); for (int i = 0; i < TAPS; i++) { vec2 p = v - m * ((float(i) + j) / float(TAPS)); if (p.x < s - px && p.y < s - px && p.x > 0. && p.y > 0.) c += texture2D(t, p); } gl_FragColor = c / float(TAPS) * k; }` })); this.add.frustumCulled = false; this.addScene = new THREE.Scene(); this.addScene.add(this.add);
     const prem = { transparent: true, depthTest: false, depthWrite: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor };
     this.quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ ...prem, uniforms: { t: { value: this.acc.texture }, r: { value: new THREE.Vector4() }, s: { value: 1 }, blur: { value: 0 }, o: { value: 1 }, grain: { value: 0 }, seed: { value: 0 } },
       vertexShader: 'varying vec2 v; uniform vec4 r; uniform float s; void main(){ v=uv*s; gl_Position=vec4(mix(r.xy,r.zw,uv),0.,1.); }',
       fragmentShader: `precision highp float; uniform sampler2D t; uniform float blur,o,grain,seed,s; varying vec2 v; void main(){ vec4 c=vec4(0.); vec2 m=vec2(s-.004*s); if(v.x>m.x||v.y>m.y||v.x<.004*s||v.y<.004*s) discard; if(blur<.0008){ c=texture2D(t,v); } else { float a=2.4*fract(sin(dot(gl_FragCoord.xy,vec2(12.99,78.23)))*43758.5); float w=0.; for(int i=0;i<26;i++){ float q=sqrt((float(i)+.5)/26.); float b=a+float(i)*2.39996; vec2 p=v+vec2(cos(b),sin(b))*q*blur*s; if(p.x<m.x&&p.y<m.y&&p.x>0.&&p.y>0.) c+=texture2D(t,p); w+=1.; } c/=w; }
         float g=(fract(sin(dot(gl_FragCoord.xy+seed,vec2(91.7,37.3)))*43758.5)-.5)*grain; c.rgb+=g*c.a; gl_FragColor=c*o; }` })); this.quad.frustumCulled = false; this.quad.renderOrder = 50;
     this.shadow = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ ...prem, uniforms: { t: { value: this.sacc.texture }, b: { value: 0 }, o: { value: 0 }, c: { value: new THREE.Vector3(0.05, 0.045, 0.05) } },
-      vertexShader: 'varying vec2 v; void main(){ v=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-      fragmentShader: `precision highp float; uniform sampler2D t; uniform float b,o; uniform vec3 c; varying vec2 v; void main(){ float a=0.; float j=6.28*fract(sin(dot(gl_FragCoord.xy,vec2(12.99,78.23)))*43758.5); for(int i=0;i<24;i++){ float q=sqrt((float(i)+.5)/24.); float n=j*.25+float(i)*2.39996; a+=texture2D(t,v+vec2(cos(n),sin(n))*q*b).a; } a=a/24.; vec2 e=smoothstep(vec2(0.),vec2(.06),v)*smoothstep(vec2(0.),vec2(.06),1.-v); a*=o*e.x*e.y; gl_FragColor=vec4(c*a,a); }` })); this.shadow.frustumCulled = false; this.shadow.renderOrder = 10;
+      vertexShader: 'varying vec2 v; varying vec2 w; void main(){ v=uv; w=(modelMatrix*vec4(position,1.)).xy; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
+      fragmentShader: `precision highp float; varying vec2 w; uniform sampler2D t; uniform float b,o; uniform vec3 c; varying vec2 v; void main(){ float a=0.; float j=6.28*fract(sin(dot(gl_FragCoord.xy,vec2(12.99,78.23)))*43758.5); for(int i=0;i<24;i++){ float q=sqrt((float(i)+.5)/24.); float n=j*.25+float(i)*2.39996; a+=texture2D(t,v+vec2(cos(n),sin(n))*q*b).a; } a=a/24.; vec2 e=smoothstep(vec2(0.),vec2(.06),v)*smoothstep(vec2(0.),vec2(.06),1.-v); vec2 g=smoothstep(vec2(.5,.625)+.004,vec2(.5,.625)-.004,abs(w)); a*=o*e.x*e.y*(1.-.62*g.x*g.y); gl_FragColor=vec4(c*a,a); }` })); this.shadow.frustumCulled = false; this.shadow.renderOrder = 10;
     this.c = new THREE.Vector3(); this.sv = new THREE.Vector4(); this.T = new THREE.Matrix4(); this.state = new THREE.Vector4();
   }
   // poses: newest first; centre/radius in world units; view: {w,h} device pixels; opt: {blur, opacity, shadow, lightDir}

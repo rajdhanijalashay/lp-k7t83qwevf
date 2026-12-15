@@ -8,7 +8,7 @@ const q = new URLSearchParams(location.search), $ = (id) => document.getElementB
 if (q.has('clean')) document.body.classList.add('clean');
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: q.has('clean') }); renderer.outputColorSpace = THREE.LinearSRGBColorSpace; renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); renderer.setClearColor(0x000000, 1); document.body.prepend(renderer.domElement);
 const camera = new THREE.PerspectiveCamera(34, 1, 0.02, 60); const audio = createAudio();
-const world = await createWorld({ onEvent: (n, d) => audio.event(n, d) }); const scene = world.scene;
+const world = await createWorld({ seed: q.has('seed') ? +q.get('seed') : q.has('hold') || q.has('t') ? 5 : null, onEvent: (n, d) => audio.event(n, d) }); const scene = world.scene;
 
 // room: plaster wall with a soft wash of light, a floor line, a thin dark frame
 const wall = new THREE.Mesh(new THREE.PlaneGeometry(16, 10), new THREE.ShaderMaterial({ depthWrite: false, vertexShader: 'varying vec3 p; void main(){ p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: `precision highp float; varying vec3 p;
@@ -18,11 +18,12 @@ const wall = new THREE.Mesh(new THREE.PlaneGeometry(16, 10), new THREE.ShaderMat
 const fm = (w, h, x, y, s) => { const g = new THREE.BoxGeometry(w, h, 0.076); const m = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: { s: { value: s } }, vertexShader: 'varying vec3 n; varying vec3 p; void main(){ n=normal; p=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }', fragmentShader: 'varying vec3 n; varying vec3 p; uniform float s; void main(){ float l=.45+.4*max(dot(n,normalize(vec3(.42,.8,.62))),0.); float g=.5+.5*sin(p.x*160.*s+p.y*160.*(1.-s)+sin(p.x*31.+p.y*37.)*2.); gl_FragColor=vec4(vec3(.20,.145,.105)*l*(1.+.10*g),1.); }' })); m.position.set(x, y, 0.010); m.renderOrder = -3; scene.add(m); };
 const FW = 0.026, HH = ASPECT / 2; fm(1 + FW * 2, FW, 0, HH + FW / 2, 0); fm(1 + FW * 2, FW, 0, -HH - FW / 2, 0); fm(FW, ASPECT, -0.5 - FW / 2, 0, 1); fm(FW, ASPECT, 0.5 + FW / 2, 0, 1);
 
+{ const t = new THREE.TextureLoader().load('poster.jpg'); const m = new THREE.Mesh(new THREE.PlaneGeometry(1, ASPECT), new THREE.MeshBasicMaterial({ map: t, toneMapped: false, depthWrite: false })); m.position.z = -0.001; m.renderOrder = -2; scene.add(m); }      // the paper itself
 // camera: a person with a phone. Auto mode leans towards the action; orbit mode is yours.
 const orb = { yaw: 0.0, pitch: 0.02, d: 2.75, tx: 0.02, ty: 0.02, auto: !q.has('orbit') }; const look = new THREE.Vector3(0, 0, 0), eye = new THREE.Vector3(0, 0, 2.75), want = new THREE.Vector3(), mid = new THREE.Vector3(0, 0, 2.75), wl = new THREE.Vector3(); let ct = 0;
 function autoCam(dt) {
   ct += dt; const b = world.b, tall = innerHeight / innerWidth > 1.1, D = tall ? 2.85 : 2.75; const home = world.bird.home ? 1 : 0; const still = !home && world.bird.mode === 'perch' ? 1 : 0; const near = home ? 0.64 : still ? 0.74 : 0.95; const behind = b.z > eye.z - 0.35;
-  want.set(0.16 * Math.sin(ct * 0.21) + (home ? 0.10 : clamp(b.x, -0.8, 0.9) * 0.22), 0.05 + 0.07 * Math.sin(ct * 0.17) + (home ? 0.03 : clamp(b.y, -0.6, 0.8) * 0.10), D * near); if (behind) want.z = D * 0.95;
+  want.set(0.16 * Math.sin(ct * 0.21) + (home ? 0.10 : clamp(b.x, -0.8, 0.9) * 0.22), 0.05 + 0.07 * Math.sin(ct * 0.17) + (home ? 0.03 : clamp(b.y, -0.6, 0.8) * 0.10), D * near); if (behind) want.z = D * 0.95; { const sw = ss(5, 8, ct) * 0.80 * Math.sin((ct - 5) * 0.36); want.x += sw; want.y += 0.22 * ss(5, 8, ct) * Math.sin(ct * 0.23); want.z -= Math.abs(sw) * 0.22; }      // walk from side to side: the frame is a window
   wl.set(home ? 0.10 : clamp(b.x, -0.9, 0.9) * (still ? 0.55 : 0.36), home ? 0.06 : clamp(b.y, -0.7, 0.8) * (still ? 0.46 : 0.30), 0); for (const k of ['x', 'y', 'z']) { mid[k] = damp(mid[k], want[k], k === 'z' ? (want.z > eye.z ? 2.6 : 1.1) : 2.2, dt); eye[k] = damp(eye[k], mid[k], k === 'z' ? (want.z > eye.z ? 2.6 : 1.1) : 2.2, dt); } look.x = damp(look.x, wl.x, 1.5, dt); look.y = damp(look.y, wl.y, 1.5, dt);
 }
 function place() { if (orb.auto) { camera.position.copy(eye); camera.lookAt(look); } else { camera.position.set(orb.tx + Math.sin(orb.yaw) * Math.cos(orb.pitch) * orb.d, orb.ty + Math.sin(orb.pitch) * orb.d, Math.cos(orb.yaw) * Math.cos(orb.pitch) * orb.d); camera.lookAt(orb.tx, orb.ty, 0); } camera.updateMatrixWorld(); }

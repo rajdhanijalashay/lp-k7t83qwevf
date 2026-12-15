@@ -15,63 +15,66 @@ export const NOSE = { kind: 'nose', body: V3(nosePx[0] * PW, nosePx[1] * PW, 0.0
 export function framePerch(x, dir = 1, turn = 1.0) { const f = V3(dir * Math.cos(turn), 0.10, Math.sin(turn)).normalize(); return { kind: 'frame', n: Y.clone(), q: basis(f, Y, new THREE.Quaternion()), at: V3(x, PH / 2 + CFG.frameLedge, 0.018), f }; }
 export function wallPerch(x, y, tilt = 0.2) { const f = V3(Math.sin(tilt), Math.cos(tilt), 0.10).normalize(); return { kind: 'wall', n: Z.clone(), q: basis(f, Z, new THREE.Quaternion()), at: V3(x, y, 0.001), f }; }
 const STAND = 0.200;
+export const fresh = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
 export class Monarch {
-  constructor(seed = 5) { this.seed = seed; this.noseOff = V3(); this.noseRot = 0; this.cam = { pos: V3(0, 0, 1.1), fwd: V3(0, 0, -1), right: V3(1, 0, 0), up: V3(0, 1, 0) }; this.on = () => {}; this.reset(); }
+  constructor(seed = null) { this.fixed = seed !== null; this.seed = this.fixed ? seed : fresh(); this.nose = { pos: NOSE.body.clone(), q: new THREE.Quaternion(), k: 1 }; this.cam = { pos: V3(0, 0, 1.1), fwd: V3(0, 0, -1), right: V3(1, 0, 0), up: V3(0, 1, 0) }; this.on = () => {}; this.reset(); }
   reset() {
-    this.r = rng(this.seed); this.t = 0; this.pos = NOSE.body.clone(); this.vel = V3(); this.q = NOSE.q.clone(); this.unit = PAINT_U; this.mode = 'perch'; this.perch = NOSE;
+    if (!this.fixed && this.used) this.seed = fresh(); this.used = true; this.r = rng(this.seed); this.t = 0; this.pos = NOSE.body.clone(); this.vel = V3(); this.q = NOSE.q.clone(); this.unit = PAINT_U; this.mode = 'perch'; this.perch = NOSE;
     this.yaw = 0; this.yawRate = 0; this.bank = 0; this.pitch = 0.45; this.psi = 0; this.amp = 0; this.mean = 1.5; this.fly = 0; this.glide = 0; this.bout = 0.8; this.freq = CFG.beat;
     this.open = 0; this.openT = 0; this.morph = 1; this.morphTex = 1; this.wander = V3(); this.sacc = 0; this.abd = 0.12; this.abdV = 0; this.legs = 0; this.crouch = 0; this.walk = 0; this.walkV = 0; this.ant = [0, 0, 0]; this.antT = 0; this.antG = [0, 0, 0]; this.flutter = 0; this.breath = 0;
     this.act = null; this.queue = []; this.home = true; this.legs = 1; this.script(true); this.dartCool = 0; this.shiver = 0; this.loops = 0;
   }
   // ------------------------------------------------------------------ script
-  // The first visit follows a set order; later ones pick and shuffle, so it never plays the same twice.
-  script(first) {
-    const q = this.queue, c = this.cam, rel = (r, u, f) => () => V3().copy(c.pos).addScaledVector(c.right, r).addScaledVector(c.up, u).addScaledVector(c.fwd, f);
-    const P = (x, y, z) => () => V3(x, y, z), r = this.r, j = () => r() - 0.5, m = first || r() < 0.5 ? 1 : -1;
-    const go = (to, sp, near, o) => q.push({ k: 'go', to, sp, near, ...o });
+  // Only waking on the nose and coming home are fixed. Everything between is drawn afresh: which places, in what order, how high, how fast,
+  // where it rests and for how long. A shuffled bag makes sure each visit goes left, right, high, low, close to you and round behind you.
+  script() {
+    const q = this.queue, c = this.cam, r = this.r, R = (a, b) => a + (b - a) * r(), pick = (a) => a[Math.floor(r() * a.length)], P = (x, y, z) => { const v = V3(x, y, z); return () => v.clone(); };
+    const go = (to, sp, near, o) => q.push({ k: 'go', to, sp: sp * R(0.86, 1.16), near, ...o }), gl = () => (r() < 0.45 ? { gl: 1 } : {}); let last = V3(0.2, 0.2, 0.3);
+    const spot = (x, y, z) => { const t = V3(clamp(x, -0.85, 0.85), clamp(y, -0.62, 0.66), clamp(z, 0.06, 0.95)), d = t.distanceTo(last); if (d > 0.55) { const m = last.clone().lerp(t, R(0.4, 0.6)); m.add(V3(R(-0.16, 0.16), R(-0.14, 0.16), R(0, 0.16))); m.z = Math.max(m.z, 0.10); go(P(m.x, m.y, m.z), 0.74, 0.12, gl()); } go(P(t.x, t.y, t.z), 0.70, 0.10, gl()); last = t; };
+    const rest = () => { const n = r() < 0.5 ? 1 : 2; q.push({ k: 'sit', t: R(0.5, 1.3), open: R(0, 0.12) }); for (let i = 0; i < n; i++) q.push({ k: 'sit', t: R(1.4, 3.2), open: R(0.7, 1) * this.openMax, bask: 1 }); if (r() < 0.6) q.push({ k: 'walk', t: R(1.1, 1.9), d: R(0.015, 0.04) }, { k: 'sit', t: R(0.5, 1.4), open: R(0.1, 0.5) * this.openMax, bask: 1 }); };
+    const wander = (cx, cy, cz, w, h, n) => { for (let i = 0; i < n; i++) spot(cx + R(-w, w), cy + R(-h, h), cz + R(-0.12, 0.16)); };
     const part = {
-      loop: () => { go(P(0.17, 0.20, 0.30), 0.66, 0.10); go(P(-0.16, 0.24, 0.34), 0.74, 0.10); go(P(-0.22, -0.02, 0.26), 0.70, 0.10, { gl: 1 }); go(P(0.02, -0.13, 0.30), 0.66, 0.10); go(P(0.21, 0.05, 0.24), 0.68, 0.09); },
-      frame: () => { q.push({ k: 'land', p: framePerch(0.03 + j() * 0.14, -1, 0.95) }, { k: 'sit', t: 1.0, open: 0 }, { k: 'sit', t: 2.6, open: 0.60, bask: 1 }, { k: 'walk', t: 1.6, d: 0.030 }, { k: 'sit', t: 1.5, open: 0.45, bask: 1 }, { k: 'off', dir: V3(0.7, 0.6, 0.5) }); },
-      skim: () => { go(P(0.33 * m, 0.20, 0.12), 0.68, 0.09); go(P(0.33 * m, -0.10, 0.065), 0.62, 0.08, { gl: 1 }); go(P(0.12 * m, -0.335, 0.06), 0.70, 0.08); go(P(-0.24 * m, -0.27, 0.065), 0.66, 0.08); go(P(-0.30 * m, 0.02, 0.09), 0.66, 0.09); },
-      dart: () => { go(P(-0.14, 0.10, 0.30), 0.74, 0.10); go(P(0.06, 0.085, 0.085), 1.05, 0.05, { dart: 1 }); go(P(0.15, 0.19, 0.34), 0.85, 0.10); },
-      viewer: () => {                                      // once round the person. The lap keeps the direction they faced when it began: turning to follow it must not push it away
-        const F = {}, lap = (x, u, f) => () => { if (!F.f) { F.f = V3(c.fwd.x, 0, c.fwd.z).normalize(); if (!(F.f.length() > 0.5)) F.f.set(0, 0, -1); F.r = F.f.clone().cross(Y); } return c.pos.clone().addScaledVector(F.r, x * m).addScaledVector(Y, u).addScaledVector(F.f, f); };
-        go(lap(0.10, 0.03, 0.36), 0.74, 0.09); go(lap(0.50, 0.04, 0.10), 0.66, 0.14); go(lap(0.42, 0.07, -0.38), 0.62, 0.15); go(lap(-0.04, 0.09, -0.54), 0.62, 0.15, { gl: 1 }); go(lap(-0.46, 0.06, -0.34), 0.62, 0.15); go(lap(-0.50, 0.03, 0.12), 0.62, 0.14); go(lap(-0.17, 0.02, 0.36), 0.62, 0.10); },
-      hover: () => { q.push({ k: 'hover', to: rel(0.015, 0.0, 0.36), t: 2.8, side: 1 }); go(P(0.10, 0.12, 0.42), 0.66, 0.12); },
-      wall: () => { const x = (PW / 2 + 0.078) * (first || r() < 0.7 ? 1 : -1); q.push({ k: 'land', p: wallPerch(x, 0.085 + j() * 0.08, x > 0 ? -0.28 : 0.28) }, { k: 'sit', t: 0.8, open: 0.1 }, { k: 'sit', t: 3.4, open: 1, bask: 1 }, { k: 'sit', t: 0.8, open: 0.05 }, { k: 'off', dir: V3(x > 0 ? -0.1 : 0.1, 0.6, 1.0) }); },
+      left: () => wander(-0.58, R(-0.2, 0.3), 0.26, 0.18, 0.22, 2), right: () => wander(0.58, R(-0.2, 0.3), 0.26, 0.18, 0.22, 2), high: () => wander(R(-0.4, 0.4), 0.54, 0.26, 0.25, 0.10, 2), low: () => wander(R(-0.4, 0.4), -0.48, 0.26, 0.25, 0.10, 2), front: () => wander(0, 0, 0.42, 0.26, 0.24, 3),
+      frame: () => { this.openMax = 0.6; const x = R(-0.18, 0.18); spot(x, 0.42, 0.14); q.push({ k: 'land', p: framePerch(x, pick([-1, 1]), R(0.8, 1.35)) }); rest(); q.push({ k: 'off', dir: V3(R(-0.8, 0.8), 0.6, 0.6) }); last = V3(x, 0.42, 0.2); },
+      wall: () => { this.openMax = 1; const s = pick(['l', 'r', 'a', 'b']), x = s === 'l' ? -R(0.30, 0.46) : s === 'r' ? R(0.30, 0.46) : R(-0.22, 0.22), y = s === 'a' ? R(0.40, 0.52) : s === 'b' ? -R(0.37, 0.48) : R(-0.24, 0.28); q.push({ k: 'land', p: wallPerch(x, y, R(-0.7, 0.7)) }); rest(); q.push({ k: 'off', dir: V3(R(-0.5, 0.5), 0.6, 1) }); last = V3(x, y + 0.1, 0.22); },
+      skim: () => { let a = R(0, TAU); const s = pick([-1, 1]), n = 3 + Math.floor(r() * 3); for (let i = 0; i < n; i++) { go(P(Math.cos(a) * R(0.32, 0.46), Math.sin(a) * R(0.36, 0.48), R(0.06, 0.10)), 0.66, 0.09, gl()); a += s * R(0.6, 1.15); } last = V3(Math.cos(a) * 0.35, Math.sin(a) * 0.35, 0.1); },
+      dart: () => { spot(R(-0.25, 0.25), R(-0.1, 0.25), 0.34); go(P(R(0.0, 0.10), R(0.04, 0.12), 0.085), 1.05, 0.05, { dart: 1 }); last = V3(0.1, 0.1, 0.1); spot(R(-0.3, 0.35), R(-0.2, 0.35), 0.36); },
+      viewer: () => {                                      // once round the person, either way. The lap keeps the direction they faced when it began
+        const F = {}, m = pick([-1, 1]), k = R(0.9, 1.2), lap = (x, u, f) => { const du = R(-0.08, 0.10); return () => { if (!F.f) { F.f = V3(c.fwd.x, 0, c.fwd.z).normalize(); if (!(F.f.length() > 0.5)) F.f.set(0, 0, -1); F.r = F.f.clone().cross(Y); } return c.pos.clone().addScaledVector(F.r, x * m * k).addScaledVector(Y, u + du).addScaledVector(F.f, f * k); }; };
+        go(lap(0.12, 0.03, 0.36), 0.74, 0.10); go(lap(0.50, 0.04, 0.10), 0.66, 0.14); go(lap(0.42, 0.06, -0.38), 0.62, 0.15); go(lap(-0.04, 0.06, -0.54), 0.62, 0.15, gl()); go(lap(-0.46, 0.04, -0.34), 0.62, 0.15); go(lap(-0.50, 0.03, 0.12), 0.62, 0.14); go(lap(-0.17, 0.02, 0.36), 0.62, 0.10); last = V3(0, 0, 0.6); },
+      hover: () => { const a = R(-0.06, 0.06), b = R(-0.05, 0.05), d = R(0.32, 0.46); q.push({ k: 'hover', to: () => c.pos.clone().addScaledVector(c.right, a).addScaledVector(c.up, b).addScaledVector(c.fwd, d), t: R(1.6, 3.4), side: pick([0, 1]) }); last = V3(0, 0, 0.6); },
     };
-    q.push({ k: 'wake', t: first ? 4.6 : 4.2 }, { k: 'off', dir: V3(0.15, 0.75, 0.9), from: 'nose' });
-    let order = ['loop', 'frame', 'skim', 'dart', 'viewer', 'hover', 'wall'];
-    if (!first) { const mid = ['skim', 'dart', 'viewer', 'hover'].sort(() => r() - 0.5), rest = ['frame', 'wall'].sort(() => r() - 0.5); order = ['loop', rest[0], ...mid.slice(0, 3), rest[1]]; }
-    for (const k of order) part[k]();
-    go(P(0.20, 0.22, 0.36), 0.68, 0.10); go(P(0.23, 0.12, 0.22), 0.52, 0.08, { gl: 1 }); q.push({ k: 'land', p: NOSE }, { k: 'sit', t: 5.2, open: 0.0, home: 1 }, { k: 'freeze', t: 2.2 });
+    const mix = (a) => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+    q.push({ k: 'wake', t: R(4.4, 5.2) }, { k: 'off', dir: V3(R(-0.35, 0.5), R(0.3, 0.8), 1), from: 'nose' });
+    const bag = mix(['left', 'right', 'high', 'low', 'viewer', pick(['frame', 'wall']), pick(['dart', 'front', 'skim'])]); if (r() < 0.6) bag.splice(Math.floor(r() * bag.length), 0, pick(['wall', 'frame', 'skim', 'dart'])); const i = bag.indexOf('viewer'); if (r() < 0.7) bag.splice(i + 1, 0, 'hover');
+    for (const k of bag) part[k](); spot(R(0.10, 0.30), R(0.12, 0.30), R(0.32, 0.44)); go(P(0.21, 0.12, 0.22), 0.52, 0.08); q.push({ k: 'land', p: NOSE }, { k: 'sit', t: R(4.6, 6.4), open: 0, home: 1 }, { k: 'freeze', t: 2.8 });
   }
   override(acts) { if (this.act && this.act.k === 'freeze' || this.act && this.act.k === 'wake') return false; this.queue.length = 0; const sit = this.mode === 'perch'; this.act = null; if (sit) this.queue.push({ k: 'off', dir: this.perch.n ? this.perch.n.clone().addScaledVector(Y, 0.6) : V3(0.15, 0.75, 0.9), from: this.perch.kind }); this.queue.push(...acts); this.back(); return true; }
-  back() { this.queue.push({ k: 'go', to: () => V3(0.20, 0.20, 0.34), sp: 1.1, near: 0.12 }, { k: 'go', to: () => V3(0.23, 0.12, 0.22), sp: 0.8, near: 0.08 }, { k: 'land', p: NOSE }, { k: 'sit', t: 5.2, open: 0, home: 1 }, { k: 'freeze', t: 2.2 }); }
+  back() { this.queue.push({ k: 'go', to: () => V3(0.20, 0.20, 0.34), sp: 1.1, near: 0.12 }, { k: 'go', to: () => V3(0.23, 0.12, 0.22), sp: 0.8, near: 0.08 }, { k: 'land', p: NOSE }, { k: 'sit', t: 5.2, open: 0, home: 1 }, { k: 'freeze', t: 2.8 }); }
   callToWall(x, y) { return this.override([{ k: 'land', p: wallPerch(x, y, (this.r() - 0.5) * 0.7) }, { k: 'sit', t: 1.0, open: 0.1 }, { k: 'sit', t: 4, open: 0.95, bask: 1 }, { k: 'off', dir: V3(0.1, 0.6, 1) }]); }
   callToAir(fn) { return this.override([{ k: 'go', to: fn, sp: 1.2, near: 0.10 }, { k: 'hover', to: fn, t: 2.4 }]); }
   callHome() { return this.override([]); }
   // ------------------------------------------------------------------ one time step
   step(dt) {
     this.t += dt; this.dt = dt; this.breath += dt; this.dartCool -= dt;
-    if (!this.act) { this.act = this.queue.shift(); if (!this.act) { this.loops++; this.script(false); this.act = this.queue.shift(); } this.act.s = 0; this.act.init = true; }
+    if (!this.act) { this.act = this.queue.shift(); if (!this.act) { this.loops++; if (!this.fixed) this.r = rng(fresh()); this.script(false); this.act = this.queue.shift(); } this.act.s = 0; this.act.init = true; }
     const a = this.act; a.s += dt; const done = this['do_' + a.k](a, dt); a.init = false; if (done) this.act = null;
     if (this.mode === 'air') this.integrate(dt);
     this.wings(dt); this.antennae(dt);
   }
-  perchBody(p) { return p.body ? p.body.clone().add(this.noseOff) : p.at.clone().addScaledVector(p.n, STAND * ROOM_U); }
+  perchBody(p) { return p.body ? this.nose.pos.clone() : p.at.clone().addScaledVector(p.n, STAND * ROOM_U); }
   do_wake(a) {                                             // the painted insect turns real while it stirs, one slow opening, then it is ready
-    this.hold(NOSE, 1); if (a.init) this.on('wake'); const s = a.s; this.morph = 1 - ss(0.9, 2.1, s); this.morphTex = 1 - ss(0.5, 1.7, s); this.openT = s < 1.6 ? 0 : s < 2.9 ? 0.62 : s < 3.9 ? 0.0 : 0.04; this.openK = 2.6; return s > a.t;
+    this.hold(NOSE, 1); if (a.init) this.on('wake'); const s = a.s; this.morph = 1 - ss(0.9, 2.1, s); this.morphTex = 1 - ss(1.2, 2.2, s); this.openT = s < 1.6 ? 0 : s < 2.9 ? 0.62 : s < 3.9 ? 0.0 : 0.04; this.openK = 2.6; return s > a.t;
   }
-  do_freeze(a) { this.hold(NOSE, 1); this.openT = 0; const k = ss(0, 1.1, a.s); this.morph = k; this.morphTex = ss(0.3, 1.3, a.s); this.home = a.s > 0.2; return a.s > a.t; }
+  do_freeze(a) { this.hold(NOSE, 1); this.openT = 0; const k = ss(0.9, 1.9, a.s); this.morph = k; this.morphTex = ss(0.6, 1.5, a.s); this.home = a.s > 0.2; return a.s > a.t; }
   do_sit(a, dt) { this.hold(this.perch, 1); if (a.bask) { const w = Math.sin(a.s * 1.9) * 0.5 + 0.5; this.openT = a.open * (0.55 + 0.45 * w); this.openK = 4; } else { this.openT = a.open + (a.home ? 0.10 * ss(0.4, 0.9, a.s) * ss(2.0, 1.2, a.s) : 0); this.openK = 5; } return a.s > a.t; }
   do_walk(a, dt) { const e = ss(0, 0.2, a.s) * ss(a.t, a.t - 0.25, a.s); this.walkV = a.d / (a.t - 0.2) * e; this.walk += this.walkV * dt; this.perch.at.addScaledVector(this.perch.f, this.walkV * dt); this.hold(this.perch, 1); this.openT = 0.12; if (a.s > a.t) { this.walkV = 0; return true; } return false; }
   do_off(a, dt) {                                          // legs first: crouch, spring, then the first big downstroke
     if (a.init) { a.p = this.perch; a.q0 = this.q.clone(); this.openT = 0; this.openK = 14; }
     const C = a.from === 'nose' ? 0.26 : 0.2; if (a.s < C) { this.hold(a.p, 1); this.crouch = ss(0, C, a.s); this.openT = 0; return false; }
     if (this.mode !== 'air') { this.mode = 'air'; const d = a.dir.clone().normalize(); this.vel.copy(d).multiplyScalar(0.72); this.psi = 0.15; this.amp = 1.12; this.glide = 0; this.bout = 1.2; this.home = false; this.yaw = Math.atan2(d.z, d.x); if (a.from === 'nose' || a.p.kind === 'nose') { this.yaw = 1.9; this.on('launch'); } else this.on('off'); this.vd = d.multiplyScalar(0.75); this.q0 = this.q.clone(); this.qb = 0; }
-    this.crouch = damp(this.crouch, -0.6, 22, dt); this.vd.y = Math.max(this.vd.y, 0.35); return a.s > C + 0.42;
+    this.crouch = damp(this.crouch, -0.6, 22, dt); this.vd.y = this.pos.z < 0.02 ? 0.12 : Math.max(this.vd.y, 0.35); return a.s > C + 0.42 && (this.pos.z > 0.05 || a.s > 1.6);
   }
   do_go(a, dt) {
     const T = a.to(); const d = T.clone().sub(this.pos), l = d.length(); if (a.init) { a.l0 = l; a.best = l; } const sp = a.sp * (0.82 + 0.18 * Math.sin(this.t * 1.7));
@@ -83,10 +86,10 @@ export class Monarch {
     const p = a.p, B = this.perchBody(p), n = p.n || V3(0.45, 0.35, 0.82).normalize(); if (a.init) { a.ph = 0; }
     if (a.ph === 0) { const T = B.clone().addScaledVector(n, 0.085).addScaledVector(Y, p.kind === 'frame' ? 0.01 : 0.03), d = T.sub(this.pos), l = d.length(); this.vd = d.multiplyScalar(clamp(l * 3.4, 0.22, 1.0) / (l || 1)); this.allowGlide = false; this.hoverT = ss(0.25, 0.08, l); this.legs = damp(this.legs, ss(0.22, 0.07, l), 9, dt); if (l < 0.03 || a.s > 4) { a.ph = 1; a.s1 = 0; a.p0 = this.pos.clone(); a.q0 = this.q.clone(); a.v0 = this.vel.clone(); a.u0 = this.unit; this.mode = 'final'; } return false; }
     a.s1 += dt; const D = 0.46, u = clamp(a.s1 / D, 0, 1), u2 = u * u, u3 = u2 * u; const h1 = u3 - 2 * u2 + u, h0 = 2 * u3 - 3 * u2 + 1;                                                   // Hermite: arrive with no speed
-    const np = a.p0.clone().multiplyScalar(h0).addScaledVector(a.v0, h1 * D).addScaledVector(B, 1 - h0); this.vel.copy(np).sub(this.pos).divideScalar(dt); this.pos.copy(np); this.q.copy(a.q0).slerp(p.q, ss(0.1, 0.95, u)); this.legs = damp(this.legs, 1, 14, dt); this.unit = lerp(a.u0, p.kind === 'nose' ? PAINT_U : ROOM_U, ss(0, 1, u)); this.hoverT = 1;
+    const np = a.p0.clone().multiplyScalar(h0).addScaledVector(a.v0, h1 * D).addScaledVector(B, 1 - h0); this.vel.copy(np).sub(this.pos).divideScalar(dt); this.pos.copy(np); this.q.copy(a.q0).slerp(p.kind === 'nose' ? this.nose.q.clone().multiply(p.q) : p.q, ss(0.1, 0.95, u)); this.legs = damp(this.legs, 1, 14, dt); this.unit = lerp(a.u0, p.kind === 'nose' ? PAINT_U * this.nose.k : ROOM_U, ss(0, 1, u)); this.hoverT = 1;
     if (u >= 1) { this.mode = 'perch'; this.perch = p; this.vel.set(0, 0, 0); this.open = 0.35; this.openT = 0; this.openK = 9; this.crouch = 0.9; if (p.kind === 'nose') { this.home = true; this.on('land'); } else this.on('touch'); return true; } return false;
   }
-  hold(p, k) { this.mode = 'perch'; this.perch = p; this.pos.copy(this.perchBody(p)); this.q.copy(p.q); if (p.kind === 'nose' && this.noseRot) this.q.premultiply(new THREE.Quaternion().setFromAxisAngle(Z, this.noseRot)); this.vel.set(0, 0, 0); this.crouch = damp(this.crouch, 0, 7, this.dt); this.legs = 1; this.home = p.kind === 'nose'; this.unit = damp(this.unit, p.kind === 'nose' ? PAINT_U : ROOM_U, 8, this.dt); }
+  hold(p, k) { this.mode = 'perch'; this.perch = p; this.pos.copy(this.perchBody(p)); this.q.copy(p.q); if (p.kind === 'nose') this.q.premultiply(this.nose.q); this.vel.set(0, 0, 0); this.crouch = damp(this.crouch, 0, 7, this.dt); this.legs = 1; this.home = p.kind === 'nose'; this.unit = damp(this.unit, p.kind === 'nose' ? PAINT_U * this.nose.k : ROOM_U, 8, this.dt); }
   // ------------------------------------------------------------------ flight: desired velocity -> limited acceleration -> heading, bank, pitch
   integrate(dt) {
     const v = this.vel, sp = v.length(), r = this.r; this.sacc -= dt;
